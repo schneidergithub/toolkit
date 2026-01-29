@@ -6,7 +6,7 @@ on:
 jobs:
   UpdateOctokit:
     runs-on: ubuntu-latest
-    if: ${{ github.repository_owner == 'actions' }}
+    if: ${{ github.repository_owner == 'schneidergithub' }}
     steps:
     - name: Checkout repository
       uses: actions/checkout@v5
