@@ -1,0 +1,187 @@
+name: Test set-output Vulnerability
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_input:
+        description: 'Test input (try injection payload)'
+        required: false
+        default: 'normal-value'
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  # Test 1: Deprecated set-output (what currently exists)
+  test-deprecated-set-output:
+    name: Vulnerable - Deprecated set-output
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Use deprecated set-output
+        id: deprecated
+        run: |
+          echo "Testing deprecated set-output command..."
+          # VULNERABLE: Deprecated command
+          echo "::set-output name=result::success"
+          echo "::set-output name=timestamp::$(date +%s)"
+
+      - name: Check output
+        run: |
+          echo "Result: ${{ steps.deprecated.outputs.result }}"
+          echo "Timestamp: ${{ steps.deprecated.outputs.timestamp }}"
+
+  # Test 2: Command injection via set-output
+  test-command-injection:
+    name: Vulnerable - Command Injection
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Simulate untrusted input
+        id: inject
+        run: |
+          # Simulating malicious input that could come from PR title, branch name, etc.
+          UNTRUSTED_INPUT="${{ github.event.inputs.user_input }}"
+          
+          # VULNERABLE: No input sanitization with set-output
+          echo "::set-output name=user_data::${UNTRUSTED_INPUT}"
+          
+          # Injection payload example (for testing):
+          # user_input: "value%0Aname=injected::true"
+          # This could inject additional outputs
+
+      - name: Use potentially injected output
+        run: |
+          echo "User data: ${{ steps.inject.outputs.user_data }}"
+          echo "Checking for injected output: ${{ steps.inject.outputs.injected }}"
+
+  # Test 3: Multi-line injection
+  test-multiline-injection:
+    name: Vulnerable - Multi-line Injection
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Multi-line injection test
+        id: multiline
+        run: |
+          # Simulating PR title with newline injection
+          PR_TITLE="Normal Title%0A::set-output name=malicious::injected"
+          
+          # VULNERABLE: set-output processes each line as a command
+          echo "::set-output name=title::${PR_TITLE}"
+
+      - name: Check for injection
+        run: |
+          echo "Title output: ${{ steps.multiline.outputs.title }}"
+          echo "Malicious output: ${{ steps.multiline.outputs.malicious }}"
+
+  # Test 4: Environment variable injection
+  test-env-injection:
+    name: Vulnerable - Environment Variable Injection
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set output from environment
+        id: env_test
+        run: |
+          # VULNERABLE: Using environment variables with set-output
+          echo "::set-output name=github_ref::${GITHUB_REF}"
+          echo "::set-output name=event_name::${GITHUB_EVENT_NAME}"
+
+      - name: Display outputs
+        run: |
+          echo "Ref: ${{ steps.env_test.outputs.github_ref }}"
+          echo "Event: ${{ steps.env_test.outputs.event_name }}"
+
+  # Test 5: SECURE - Modern $GITHUB_OUTPUT
+  test-secure-output:
+    name: Secure - Modern $GITHUB_OUTPUT
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Use secure GITHUB_OUTPUT
+        id: secure
+        run: |
+          echo "Testing secure output method..."
+          
+          # SECURE: Modern approach using $GITHUB_OUTPUT
+          echo "result=success" >> $GITHUB_OUTPUT
+          echo "timestamp=$(date +%s)" >> $GITHUB_OUTPUT
+          
+          # Even with malicious input, this is safer
+          UNTRUSTED_INPUT="${{ github.event.inputs.user_input }}"
+          echo "user_data=${UNTRUSTED_INPUT}" >> $GITHUB_OUTPUT
+
+      - name: Check secure output
+        run: |
+          echo "Result: ${{ steps.secure.outputs.result }}"
+          echo "Timestamp: ${{ steps.secure.outputs.timestamp }}"
+          echo "User data: ${{ steps.secure.outputs.user_data }}"
+
+  # Test 6: Exploit demonstration (controlled environment)
+  test-exploit-demo:
+    name: Exploit Demo - Token Exposure Risk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Simulate token exposure via set-output
+        id: token_test
+        run: |
+          # WARNING: This demonstrates how set-output could leak secrets
+          # DO NOT use actual secrets in set-output!
+          
+          FAKE_SECRET="fake-token-12345"
+          
+          # VULNERABLE: Secrets could be exposed in logs
+          echo "::set-output name=exposed_secret::${FAKE_SECRET}"
+          
+          echo "::warning::Deprecated set-output can expose secrets in logs!"
+
+      - name: Check if secret is visible
+        run: |
+          echo "Exposed: ${{ steps.token_test.outputs.exposed_secret }}"
+
+  # Test 7: Comparison test
+  test-comparison:
+    name: Side-by-side Comparison
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Test both methods
+        id: compare
+        run: |
+          TEST_VALUE="test-data-$(date +%s)"
+          
+          echo "=== Testing Deprecated Method ==="
+          echo "::set-output name=old_method::${TEST_VALUE}"
+          
+          echo ""
+          echo "=== Testing Modern Method ==="
+          echo "new_method=${TEST_VALUE}" >> $GITHUB_OUTPUT
+          
+          echo ""
+          echo "Both methods set, checking outputs..."
+
+      - name: Verify both outputs
+        run: |
+          echo "Old method output: ${{ steps.compare.outputs.old_method }}"
+          echo "New method output: ${{ steps.compare.outputs.new_method }}"
+          
+          if [[ "${{ steps.compare.outputs.old_method }}" == "${{ steps.compare.outputs.new_method }}" ]]; then
+            echo "✅ Both methods produced same result"
+            echo "⚠️  But old method is deprecated and insecure!"
+          fi
